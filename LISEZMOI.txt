@@ -1,0 +1,20 @@
+MATRIX RAIN v2 - écran de veille Windows
+========================================
+
+Installation (aucun droit admin requis)
+1. Copier MatrixRain.scr dans un dossier permanent, par ex. C:\Users\<toi>\Screensavers\
+   (si la v1 est installée : remplacer le fichier au même endroit)
+2. Clic droit sur MatrixRain.scr > "Afficher d'autres options" > "Installer"
+3. Régler le délai dans la fenêtre qui s'ouvre, OK.
+
+SmartScreen : fichier non signé -> "Informations complémentaires" > "Exécuter quand même".
+
+Paramètres (mesurés sur la vidéo d'origine, en 1080p)
+- Grille : colonnes au pas de 16 px, rangées au pas de 20 px (120 colonnes x 54 rangées), mise à l'échelle sur le plus petit côté de l'écran.
+- Caractères fixes : la tête blanche "écrit" vers le bas à ~14-15 rangées/s (10 % plus lentes).
+- Départs par salves toutes les 4,5-7,5 s, flux clairsemé entre deux salves.
+- Traînée : plateau de 1,6-2,9 s puis extinction en 0,6-1,2 s ; 16 % de traînées sombres.
+- Changement spontané de glyphe : rare (0,07/s par caractère).
+Les constantes sont en tête de matrix_scr.c (BASE_SPAWN, BURST_SPAWN, COL_RATIO...).
+
+matrix.html : même moteur dans un navigateur (F11 pour le plein écran).

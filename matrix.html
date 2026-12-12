@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Matrix Rain</title>
+<style>
+  :root { --bg: #000; }
+  html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; cursor: none; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+(() => {
+  // Glyphes : katakana demi-chasse, chiffres, quelques symboles et kanji (rendus en miroir)
+  const GLYPHS = Array.from("アイウエオカキケコサシスセソタツテナニヌネハヒホマミムメモヤユラリワヲン012345789Z:・\"=*+-<>|日文升兄");
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d', { alpha: false });
+
+  let W, H, dpr, cell, colW, cols, rows, grid, columns, atlas, glow;
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const pick = () => (Math.random() * GLYPHS.length) | 0;
+
+  function buildAtlas(size, blur) {
+    const pad = Math.ceil(size * 0.4);
+    const s = size + pad * 2;
+    const c = document.createElement('canvas');
+    c.width = s * GLYPHS.length; c.height = s;
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff';
+    g.font = `bold ${size}px "MS Gothic","Yu Gothic","Hiragino Kaku Gothic ProN","Noto Sans CJK JP",monospace`;
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    if (blur) g.filter = `blur(${blur}px)`;
+    GLYPHS.forEach((ch, i) => {
+      g.save();
+      g.translate(i * s + s / 2, s / 2);
+      g.scale(-0.74, 1);                    // miroir horizontal + léger condensé
+      g.fillText(ch, 0, 0);
+      g.restore();
+    });
+    return { c, s, pad };
+  }
+
+  // Paramètres mesurés sur la vidéo d'origine (1080p / 25 im/s)
+  const P = {
+    colRatio: 0.8,      // pas des colonnes = 0,8 × pas vertical (16 px / 20 px)
+    rowsRef: 54,        // ~54 rangées sur le plus petit côté de l'écran
+    baseSpawn: 0.055,    // départs / s / colonne hors salve
+    burstSpawn: 0.5,   // départs / s / colonne pendant une salve
+    burstLen: [0.9, 1.6],     // durée d'une salve (s)
+    burstGap: [4.5, 7.5],     // intervalle entre salves (s)
+    mutate: 0.07        // changements de glyphe / s / cellule
+  };
+
+  function newDrop(initial) {
+    const dim = Math.random() < 0.16;
+    return {
+      y: initial ? rnd(-rows * 0.2, rows) : -rnd(0, 1.5),
+      speed: Math.random() < 0.1 ? rnd(8, 11) : rnd(13.5, 15.5),   // rangées / s
+      level: dim ? rnd(0.18, 0.36) : rnd(0.46, 0.7),              // luminosité du corps
+      plateau: rnd(1.6, 2.9),                                      // s avant extinction
+      fade: rnd(0.6, 1.2)                                          // durée d'extinction (s)
+    };
+  }
+
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = Math.round(innerWidth * dpr); H = Math.round(innerHeight * dpr);
+    canvas.width = W; canvas.height = H;
+    // Taille liée au plus petit côté : mêmes proportions sur tout écran, sans étirement
+    cell = Math.max(10, Math.round(Math.min(W, H) / P.rowsRef));
+    colW = Math.max(8, Math.round(cell * P.colRatio));
+    cols = Math.ceil(W / colW); rows = Math.ceil(H / cell) + 1;
+    const n = cols * rows;
+    grid = { ch: new Uint16Array(n), t: new Float64Array(n).fill(-1e9), lv: new Float32Array(n),
+             pl: new Float32Array(n), fd: new Float32Array(n).fill(1) };
+    for (let i = 0; i < n; i++) grid.ch[i] = pick();
+    columns = [];
+    for (let x = 0; x < cols; x++) columns.push({ drops: [] });
+    atlas = buildAtlas(Math.round(cell * 0.95), 0);
+    glow = buildAtlas(Math.round(cell * 0.95), Math.max(2, cell * 0.25));
+    simT = 0; burstStart = 1; burstEnd = 2;
+    for (let k = 0; k < 300; k++) step(1 / 30);   // préchauffage : 10 s simulées
+  }
+
+  let simT = 0, burstStart = 1, burstEnd = 2;
+  function step(dt) {
+    simT += dt;
+    if (simT > burstEnd + 0.01 && simT > burstStart) {           // planifier la salve suivante
+      burstStart = burstEnd + rnd(P.burstGap[0], P.burstGap[1]);
+      burstEnd = burstStart + rnd(P.burstLen[0], P.burstLen[1]);
+    }
+    const rate = (simT >= burstStart && simT <= burstEnd) ? P.burstSpawn : P.baseSpawn;
+    for (let x = 0; x < cols; x++) {
+      const col = columns[x];
+      for (let k = col.drops.length - 1; k >= 0; k--) {
+        const d = col.drops[k];
+        const oldRow = Math.floor(d.y);
+        d.y += d.speed * dt;
+        const newRow = Math.floor(d.y);
+        for (let r = Math.max(0, oldRow + 1); r <= newRow && r < rows; r++) {
+          const i = r * cols + x;
+          grid.ch[i] = pick(); grid.t[i] = simT; grid.lv[i] = d.level;
+          grid.pl[i] = d.plateau; grid.fd[i] = d.fade;
+        }
+        if (d.y > rows + 1) col.drops.splice(k, 1);
+      }
+      const last = col.drops[col.drops.length - 1];
+      if ((!last || last.y > 8) && Math.random() < rate * dt) col.drops.push(newDrop(false));
+    }
+    let mut = cols * rows * dt * P.mutate;
+    while (mut > 0) { if (mut >= 1 || Math.random() < mut) grid.ch[(Math.random() * grid.ch.length) | 0] = pick(); mut -= 1; }
+  }
+
+  let prev = performance.now() / 1000;
+  function frame(nowMs) {
+    const now = nowMs / 1000;
+    const dt = Math.min(0.1, now - prev); prev = now;
+    step(dt);
+
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+    ctx.globalCompositeOperation = 'lighter';
+
+    const s = atlas.s;
+    for (let x = 0; x < cols; x++) {
+      const px = x * colW + colW / 2 - s / 2;
+      for (let r = 0; r < rows; r++) {
+        const i = r * cols + x;
+        const age = simT - grid.t[i];
+        const lv = grid.lv[i];
+        let b;
+        if (age < grid.pl[i]) b = lv * (1 + 0.5 * Math.exp(-age * 3));   // plus vif juste derrière la tête
+        else {
+          const f = (age - grid.pl[i]) / grid.fd[i];
+          if (f >= 1) continue;
+          b = lv * Math.pow(1 - f, 1.4);
+        }
+        if (b < 0.035) continue;
+        const white = Math.exp(-age * 10) * Math.min(1, lv * 1.8);
+        const py = r * cell + cell / 2 - s / 2;
+        const sx = grid.ch[i] * s;
+        ctx.globalAlpha = Math.min(1, b);
+        ctx.drawImage(tint.green, sx, 0, s, s, px, py, s, s);
+        if (white > 0.03) {
+          ctx.globalAlpha = Math.min(1, white);
+          ctx.drawImage(tint.white, sx, 0, s, s, px, py, s, s);
+          ctx.globalAlpha = white * 0.45;
+          ctx.drawImage(tint.glowW, sx, 0, s, s, px, py, s, s);
+        } else if (b > 0.3) {
+          ctx.globalAlpha = (b - 0.3) * 0.5;
+          ctx.drawImage(tint.glowG, sx, 0, s, s, px, py, s, s);
+        }
+      }
+    }
+    ctx.globalAlpha = 1;
+    requestAnimationFrame(frame);
+  }
+
+  function tinted(src, color) {
+    const c = document.createElement('canvas');
+    c.width = src.c.width; c.height = src.c.height;
+    const g = c.getContext('2d');
+    g.drawImage(src.c, 0, 0);
+    g.globalCompositeOperation = 'source-in';
+    g.fillStyle = color; g.fillRect(0, 0, c.width, c.height);
+    return c;
+  }
+  let tint;
+  function build() {
+    resize();
+    tint = {
+      green: tinted(atlas, '#4dff60'),
+      white: tinted(atlas, '#e8ffee'),
+      glowW: tinted(glow, '#bfffcf'),
+      glowG: tinted(glow, '#3cff5a')
+    };
+  }
+  let rt;
+  addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(build, 150); });
+  build();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
