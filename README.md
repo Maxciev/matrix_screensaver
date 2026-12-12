@@ -19,3 +19,7 @@ The file is unsigned: on the SmartScreen warning, choose **More info → Run any
 ```
 x86_64-w64-mingw32-gcc -O2 -mwindows -municode matrix_scr.c -o MatrixRain.scr -lopengl32 -lgdi32
 ```
+
+## License
+
+[MIT](LICENSE)
